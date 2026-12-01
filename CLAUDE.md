@@ -14,7 +14,7 @@ App personale per spese ed entrate (PWA statica, nessun build) pubblicata su Git
 ## Quando modifichi l'app
 Aumenta **insieme** questi tre valori (es. `flowa-1` → `flowa-2`): `APP_VERSION` in `assets/js/app.js`, `VERSION` in `sw.js`, `version` in `version.json`. Così sul telefono compare il banner per aggiornare e i dati restano dove sono.
 Prova in locale (`python3 -m http.server`, aggiungi `?oggi=AAAA-MM-GG` per simulare un giorno) prima del push.
-Se l'utente vuole **vedere una modifica prima di averla nell'app**: mettila in una cartella `anteprima/` (copia dell'app con chiavi di salvataggio diverse, `flowa-prova:*`, senza sincronizzazione né service worker e con dati di esempio se non trova quelli veri). Il workflow la pubblica su https://l0renx0.github.io/Flowa/anteprima/ senza toccare l'app. Dopo l'ok, porta le modifiche nell'app vera e cancella la cartella.
+Se l'utente vuole **vedere una modifica prima di averla nell'app**: sviluppala su un ramo (es. `selezione`), poi `python3 strumenti/anteprima.py "cosa provare"` crea la cartella `anteprima/` (copia dell'app con chiavi di salvataggio `flowa-prova:*`, senza sincronizzazione né service worker, con dati di esempio se non trova quelli veri). Su `main` si pubblica solo quella cartella: il workflow la mette su https://l0renx0.github.io/Flowa/anteprima/ senza toccare l'app. Dopo l'ok: unisci il ramo in `main`, aumenta la versione e cancella `anteprima/`.
 
 Inserimento di un movimento: tre passi (1 quanto e quando, 2 per cosa, 3 dove/come/conferma), approvati dall'utente dopo l'anteprima. Mantieni il design: Geist, accento viola (`--accent`), schede bianche su grigio chiaro, modalità scura tramite i token in `:root`.
 
