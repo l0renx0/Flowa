@@ -100,6 +100,7 @@ const ui = (() => {
   const saved = store.get(UI_KEY, {}) || {};
   return { ...def, recapSeen: saved.recapSeen ?? null, mov: { ...def.mov, ...(saved.mov || {}) }, an: { ...def.an, ...(saved.an || {}) } };
 })();
+ui.sel = null;
 ui.home.month = null; ui.mov.q = ''; ui.mov.cat = null; ui.mov.limit = 150; ui.an.open = null;
 if (!['all', 'expense', 'income'].includes(ui.mov.type)) ui.mov.type = 'all';
 if (!['panoramica', 'settimane', 'mesi', 'categorie'].includes(ui.an.tab)) ui.an.tab = 'panoramica';
@@ -397,14 +398,21 @@ function txRow(t, opts = {}) {
   const sub = [opts.showDate ? shortDate(t.date) : null, t.note && t.merchant ? t.merchant : null, c.name].filter(Boolean).join(' · ');
   const tags = (t.recurring ? '<span class="tag">↻</span>' : '') + (t.split ? `<span class="tag">÷ ${esc(t.split.person)}</span>` : '') + (t.approx ? '<span class="tag" title="Data stimata">≈</span>' : '');
   const amt = t.type === 'income' ? `<span class="tx__amt num in">+${fmt(t.amount)}</span>` : `<span class="tx__amt num">−${fmt(cost(t))}${t.split ? `<small>su ${fmt(t.amount)}</small>` : ''}</span>`;
+  if (opts.sel) {
+    const on = ui.sel.has(t.id);
+    return `<button class="tx tx--sel ${on ? 'is-on' : ''}" data-action="sel-toggle" data-id="${esc(t.id)}" aria-pressed="${on}"><span class="selbox" aria-hidden="true">${on ? '✓' : ''}</span>${icon(c)}<span class="tx__main"><span class="tx__title">${esc(txTitle(t))}${tags}</span><span class="tx__sub">${esc(sub)}</span></span>${amt}</button>`;
+  }
   return `<button class="tx" data-action="edit" data-id="${esc(t.id)}">${icon(c)}<span class="tx__main"><span class="tx__title">${esc(txTitle(t))}${tags}</span><span class="tx__sub">${esc(sub)}</span></span>${amt}</button>`;
 }
-function groupedTxs(list) {
+function groupedTxs(list, opts = {}) {
   let html = '', curDay = null, bucket = [];
   const flush = () => {
     if (!bucket.length) return;
     const out = bucket.filter((t) => t.type === 'expense').reduce((s, t) => s + cost(t), 0);
-    html += `<div class="day"><span>${dayLabel(curDay)}</span><span class="num">${out ? '−' + fmt(out) : ''}</span></div>` + bucket.map((t) => txRow(t)).join('');
+    const head = opts.sel
+      ? `<button class="day day--sel" data-action="sel-day" data-d="${curDay}"><span>${dayLabel(curDay)}</span><span>${bucket.every((t) => ui.sel.has(t.id)) ? 'Togli il giorno' : 'Tutto il giorno'}</span></button>`
+      : `<div class="day"><span>${dayLabel(curDay)}</span><span class="num">${out ? '−' + fmt(out) : ''}</span></div>`;
+    html += head + bucket.map((t) => txRow(t, opts)).join('');
     bucket = [];
   };
   for (const t of list) { if (t.date !== curDay) { flush(); curDay = t.date; } bucket.push(t); }
@@ -517,25 +525,49 @@ function emptyState() {
   <a class="btn btn--primary" href="#/altro/sync">Collega i miei dati</a></div>`;
 }
 
-function viewMovimenti() {
+function movList() {
   const f = ui.mov;
   const q = f.q.trim().toLowerCase();
   let list = live();
   if (f.type !== 'all') list = list.filter((t) => t.type === f.type);
   if (f.cat) list = list.filter((t) => t.category === f.cat);
   if (q) list = list.filter((t) => [t.note, t.merchant, catById(t.category).name, String(t.amount).replace('.', ','), dayLabel(t.date), METHODS[t.method]].join(' ').toLowerCase().includes(q));
-  list = sortDesc(list);
+  return sortDesc(list);
+}
+function selBar() {
+  const sel = live().filter((t) => ui.sel.has(t.id));
+  const out = sel.filter((t) => t.type === 'expense').reduce((s, t) => s + cost(t), 0);
+  const inc = sel.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+  const visible = movList();
+  const allOn = visible.length && visible.every((t) => ui.sel.has(t.id));
+  const tot = !sel.length ? '<span class="muted">Tocca i movimenti da sommare</span>'
+    : out && inc ? `<span class="num">−${fmt(out)}</span><span class="num in">+${fmt(inc)}</span><span class="num selbar__net">saldo ${inc - out >= 0 ? '+' : '−'}${fmt(Math.abs(inc - out))}</span>`
+    : inc ? `<span class="num in">+${fmt(inc)}</span>` : `<span class="num">−${fmt(out)}</span>`;
+  return `<div class="selbar" id="selbar" role="region" aria-label="Movimenti selezionati">
+    <div class="selbar__top"><b>${sel.length ? `${sel.length} selezionat${sel.length === 1 ? 'o' : 'i'}` : 'Nessuno selezionato'}</b><button class="selbar__all" data-action="sel-all">${allOn ? 'Deseleziona tutti' : `Seleziona tutti${visible.length > 1 ? ' (' + visible.length + ')' : ''}`}</button></div>
+    <div class="selbar__tot">${tot}</div>
+    <div class="selbar__act">
+      <button class="btn btn--sm" data-action="sel-cat" ${sel.length ? '' : 'disabled'}>🏷️ Categoria</button>
+      <button class="btn btn--sm btn--danger" data-action="sel-del" ${sel.length ? '' : 'disabled'}>🗑 Elimina</button>
+      <button class="btn btn--sm btn--primary" data-action="sel-end">Fine</button>
+    </div>
+  </div>`;
+}
+function viewMovimenti() {
+  const f = ui.mov;
+  const list = movList();
+  const selMode = !!ui.sel;
   const out = list.filter((t) => t.type === 'expense').reduce((s, t) => s + cost(t), 0);
   const inc = list.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
   const catList = cats().filter((c) => f.type === 'all' || c.type === f.type);
   return `
-  <header class="top"><div><div class="sub">${live().length} movimenti in tutto</div><h1>Movimenti</h1></div></header>
+  <header class="top"><div><div class="sub">${selMode ? 'Tocca per selezionare' : `${live().length} movimenti in tutto`}</div><h1>Movimenti</h1></div>${selMode ? '' : `<button class="chip" style="flex:none" data-action="sel-start">☑︎ Seleziona</button>`}</header>
   <div class="search">${ICON.search}<input id="q" type="search" placeholder="Cerca: Aldi, cena, 12,50…" value="${esc(f.q)}" autocomplete="off"></div>
   <div class="seg seg--full" style="margin-bottom:10px">${[['all', 'Tutti'], ['expense', 'Spese'], ['income', 'Entrate']].map(([k, l]) => `<button class="${f.type === k ? 'on' : ''}" data-action="mov-type" data-v="${k}">${l}</button>`).join('')}</div>
   <div class="chips" style="margin-bottom:12px"><button class="chip ${!f.cat ? 'on' : ''}" data-action="mov-cat" data-v="">Tutte</button>${catList.map((c) => `<button class="chip ${f.cat === c.id ? 'on' : ''}" data-action="mov-cat" data-v="${c.id}"><span class="e">${c.icon}</span>${esc(c.name)}</button>`).join('')}</div>
   <div class="summary"><div><span class="label">Movimenti</span><b class="num">${list.length}</b></div>${f.type !== 'income' ? `<div><span class="label">Uscite</span><b class="num">${fmt(out)}</b></div>` : ''}${f.type !== 'expense' ? `<div><span class="label">Entrate</span><b class="num" style="color:var(--income)">${fmt(inc)}</b></div>` : ''}</div>
   <section class="card card--flat" style="margin-top:12px;padding:6px 10px">
-    ${list.length ? groupedTxs(list.slice(0, f.limit)) : '<div class="empty"><div class="big">🔎</div><h3>Nessun risultato</h3><p>Prova con un\'altra parola o togli i filtri.</p></div>'}
+    ${list.length ? groupedTxs(list.slice(0, f.limit), { sel: selMode }) : '<div class="empty"><div class="big">🔎</div><h3>Nessun risultato</h3><p>Prova con un\'altra parola o togli i filtri.</p></div>'}
     ${list.length > f.limit ? `<button class="more" data-action="more">Mostra altri ${Math.min(150, list.length - f.limit)}</button>` : ''}
   </section>`;
 }
@@ -1041,6 +1073,8 @@ function viewBackup() {
 let renderQueued = false;
 function renderSoon() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(false); }); } }
 function render(animate = true) {
+  const selecting = !!ui.sel && route() === 'movimenti';
+  document.body.classList.toggle('selecting', selecting);
   const r = route();
   const [tab, sub] = r.split('/');
   document.querySelectorAll('.tab[data-tab]').forEach((el) => el.classList.toggle('is-active', el.dataset.tab === tab));
@@ -1049,6 +1083,10 @@ function render(animate = true) {
   const focused = document.activeElement?.id;
   const sel = focused === 'q' ? document.activeElement.selectionStart : null;
   v.innerHTML = html;
+  let host = $('#selhost'); if (!host) { host = document.createElement('div'); host.id = 'selhost'; document.body.appendChild(host); }
+  const wasOpen = !!host.firstElementChild;
+  host.innerHTML = selecting ? selBar() : '';
+  if (wasOpen && host.firstElementChild) host.firstElementChild.style.animation = 'none';
   if (animate) { v.style.animation = 'none'; void v.offsetWidth; v.style.animation = ''; }
   if (focused === 'q' && $('#q')) { const q = $('#q'); q.focus(); q.setSelectionRange(sel, sel); }
   if (ui.an.open && tab === 'analisi' && ui.scrollTo) { document.getElementById('p-' + ui.an.open)?.scrollIntoView({ block: 'start' }); ui.scrollTo = false; }
@@ -1340,6 +1378,27 @@ function burst() {
   }
 }
 
+function openSelCategory() {
+  const sel = live().filter((t) => ui.sel.has(t.id));
+  const types = [...new Set(sel.map((t) => t.type))];
+  const group = (type) => `${types.length > 1 ? `<div class="wiz__sub">${type === 'income' ? 'Per le entrate' : 'Per le spese'}</div>` : ''}
+    <div class="catgrid">${cats().filter((c) => c.type === type).map((c) => `<button class="catbtn" style="--c:${c.color}" data-action="sel-setcat" data-cat="${c.id}"><span class="catbtn__ic">${c.icon}</span><span class="catbtn__name">${esc(c.name)}</span></button>`).join('')}</div>`;
+  openSheet(`<div class="sheet__head"><h2>Cambia categoria</h2><button class="x" data-action="close-sheet" aria-label="Chiudi">${ICON.x}</button></div>
+    <p class="note" style="margin:0 2px 12px">Scegli la nuova categoria per i ${sel.length} movimenti selezionati.${types.length > 1 ? ' Spese ed entrate hanno categorie diverse: cambia prima le une, poi le altre.' : ''}</p>
+    ${types.map(group).join('')}`, 'selcat');
+}
+let lpTimer = null, lpFired = false;
+document.addEventListener('pointerdown', (e) => {
+  lpFired = false; // il "click" del tieni premuto a volte non arriva: non deve bloccare il tocco successivo
+  const tx = e.target.closest?.('#view .tx[data-action="edit"]');
+  if (!tx || route() !== 'movimenti' || ui.sel) return;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { lpFired = true; ui.sel = new Set([tx.dataset.id]); vibrate(15); render(false); }, 480);
+});
+['pointerup', 'pointercancel', 'pointermove'].forEach((ev) => document.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementY) > 3) clearTimeout(lpTimer); }));
+document.addEventListener('click', (e) => { if (lpFired) { lpFired = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('#view .tx')) e.preventDefault(); });
+
 // ---------- Pannelli generici ----------
 let sheetKind = null;
 function openSheet(html, kind) {
@@ -1483,6 +1542,29 @@ document.addEventListener('click', async (e) => {
     case 'recap-ok': e.preventDefault(); ui.recapSeen = addDays(weekStart(today()), -7); saveUi(); render(false); break;
     case 'open-week': ui.an.tab = 'settimane'; ui.an.open = el.dataset.ws; ui.scrollTo = true; ui.recapSeen = el.dataset.ws; saveUi(); break;
     // Movimenti
+    case 'sel-start': ui.sel = new Set(); vibrate(8); render(false); break;
+    case 'sel-end': ui.sel = null; render(false); break;
+    case 'sel-toggle': { const id = el.dataset.id; if (ui.sel.has(id)) ui.sel.delete(id); else ui.sel.add(id); vibrate(5); render(false); break; }
+    case 'sel-day': { const day = movList().filter((t) => t.date === el.dataset.d); const all = day.every((t) => ui.sel.has(t.id)); for (const t of day) all ? ui.sel.delete(t.id) : ui.sel.add(t.id); vibrate(5); render(false); break; }
+    case 'sel-all': { const vis = movList(); const all = vis.length && vis.every((t) => ui.sel.has(t.id)); for (const t of vis) all ? ui.sel.delete(t.id) : ui.sel.add(t.id); vibrate(8); render(false); break; }
+    case 'sel-del': {
+      const ts = live().filter((t) => ui.sel.has(t.id)); if (!ts.length) break;
+      const now = nowIso();
+      for (const t of ts) { t.deleted = true; t.updatedAt = now; }
+      persist(); ui.sel = null; render(false);
+      toast(`Eliminati ${ts.length} movimenti`, () => { const n = nowIso(); for (const t of ts) { delete t.deleted; t.updatedAt = n; } persist(); render(false); });
+      break;
+    }
+    case 'sel-cat': openSelCategory(); break;
+    case 'sel-setcat': {
+      const c = catById(el.dataset.cat);
+      const ts = live().filter((t) => ui.sel.has(t.id) && t.type === c.type); if (!ts.length) break;
+      const before = ts.map((t) => [t, t.category]); const now = nowIso();
+      for (const t of ts) { t.category = c.id; t.updatedAt = now; }
+      persist(); closeSheet(); render(false);
+      toast(`${ts.length} ${ts.length === 1 ? 'movimento' : 'movimenti'} in ${c.name}`, () => { const n = nowIso(); for (const [t, old] of before) { t.category = old; t.updatedAt = n; } persist(); render(false); });
+      break;
+    }
     case 'mov-type': ui.mov.type = v; ui.mov.cat = null; ui.mov.limit = 150; saveUi(); render(false); break;
     case 'mov-cat': ui.mov.cat = v || null; ui.mov.limit = 150; render(false); break;
     case 'more': ui.mov.limit += 150; render(false); break;
@@ -1551,6 +1633,7 @@ document.addEventListener('change', async (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#dialog').hidden) { closeDialog(); return; }
+  if (e.key === 'Escape' && ui.sel && $('#sheet').hidden) { ui.sel = null; render(false); return; }
   if (e.key === 'Escape' && !$('#sheet').hidden) { closeSheet(); return; }
   if (!$('#dialog').hidden) return;
   if (sheetKind !== 'add') {
@@ -1566,7 +1649,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Backspace') { e.preventDefault(); pressKey('del'); }
   else if (e.key === 'Enter') { e.preventDefault(); if (draft.step === 1) nextFromAmount(); else if (draft.step === 3) saveDraft(); }
 });
-window.addEventListener('hashchange', () => { closeSheet(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { closeSheet(); ui.sel = null; render(); window.scrollTo(0, 0); });
 window.addEventListener('online', () => syncNow());
 window.addEventListener('offline', () => setSync('off'));
 document.addEventListener('visibilitychange', () => {
